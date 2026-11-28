@@ -1,0 +1,18 @@
+<svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 512 512" width="512" height="512">
+  <defs>
+    <linearGradient id="bgGrad" x1="0%" y1="0%" x2="100%" y2="100%">
+      <stop offset="0%" stop-color="#14171f"/>
+      <stop offset="100%" stop-color="#060709"/>
+    </linearGradient>
+    <linearGradient id="goldGrad" x1="0%" y1="0%" x2="100%" y2="100%">
+      <stop offset="0%" stop-color="#f8e49d"/>
+      <stop offset="50%" stop-color="#d4af37"/>
+      <stop offset="100%" stop-color="#9a7b2c"/>
+    </linearGradient>
+  </defs>
+  <rect width="512" height="512" rx="108" fill="url(#bgGrad)"/>
+  <rect x="28" y="28" width="456" height="456" rx="88" fill="none" stroke="url(#goldGrad)" stroke-width="4" stroke-opacity="0.45"/>
+  <circle cx="256" cy="256" r="144" fill="none" stroke="url(#goldGrad)" stroke-width="6"/>
+  <path d="M294 148c-54 12-94 60-94 118 0 58 40 106 94 118-68-4-122-56-122-118s54-114 122-118z" fill="url(#goldGrad)"/>
+  <text x="272" y="282" text-anchor="middle" font-family="Georgia, serif" font-size="112" font-weight="700" fill="url(#goldGrad)" letter-spacing="4">BM</text>
+</svg>
