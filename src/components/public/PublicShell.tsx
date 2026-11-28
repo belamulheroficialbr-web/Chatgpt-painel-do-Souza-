@@ -25,6 +25,7 @@ import { AppRoute, useRouter } from '../../store/useRouter';
 import { apiRequest } from '../../utils/apiClient';
 import { formatDateTime } from '../../utils/formatters';
 import { ResilientImage } from '../ui/ResilientImage';
+import { BelaChatbotView } from './BelaChatbotView';
 
 interface PublicNotification {
   id: string;
@@ -41,17 +42,19 @@ interface PublicShellProps {
 
 export function PublicShell({ children }: PublicShellProps) {
   const { user } = useAuth();
-  const { route, navigate } = useRouter();
+  const { route, navigate, chatbotOpen, openChatbot, closeChatbot } = useRouter();
   const isOnline = useOnlineStatus();
 
   const [drawerOpen, setDrawerOpen] = useState(false);
   const [notifOpen, setNotifOpen] = useState(false);
   const [slogan, setSlogan] = useState(BELA_MULHER_BRAND.slogan);
+  const [brandAvatar, setBrandAvatar] = useState(BELA_MULHER_ASSETS.chatbotAvatar);
   const [notifications, setNotifications] = useState<PublicNotification[]>([]);
   const [markingNotif, setMarkingNotif] = useState(false);
 
   const notifContainerRef = useRef<HTMLDivElement | null>(null);
   const drawerRef = useRef<HTMLElement | null>(null);
+  const drawerTriggerRef = useRef<HTMLButtonElement | null>(null);
 
   const clientTargetRoute: AppRoute =
     user?.role === 'cliente' ? '/cliente' : '/entrar/cliente';
@@ -62,13 +65,20 @@ export function PublicShell({ children }: PublicShellProps) {
 
   const loadPublicHeaderData = useCallback(async () => {
     const [sfRes, notifRes] = await Promise.all([
-      apiRequest<{ vitrine?: { tagline?: string } }>('/api/storefront'),
+      apiRequest<{ vitrine?: { tagline?: string }; brandConfig?: { logoUrl?: string } }>(
+        '/api/storefront'
+      ),
       apiRequest<{ notifications: PublicNotification[] }>(
         '/api/public/notifications'
       ),
     ]);
-    if (sfRes.ok && sfRes.data?.vitrine?.tagline) {
-      setSlogan(sfRes.data.vitrine.tagline);
+    if (sfRes.ok) {
+      if (sfRes.data?.vitrine?.tagline) {
+        setSlogan(sfRes.data.vitrine.tagline);
+      }
+      if (sfRes.data?.brandConfig?.logoUrl?.trim()) {
+        setBrandAvatar(sfRes.data.brandConfig.logoUrl.trim());
+      }
     }
     if (notifRes.ok && Array.isArray(notifRes.data?.notifications)) {
       setNotifications(notifRes.data.notifications);
@@ -83,6 +93,7 @@ export function PublicShell({ children }: PublicShellProps) {
     open: drawerOpen,
     onDismiss: () => setDrawerOpen(false),
     containerRef: drawerRef,
+    ignoreRefs: [drawerTriggerRef],
     lockScroll: true,
   });
 
@@ -93,13 +104,22 @@ export function PublicShell({ children }: PublicShellProps) {
     disabled: markingNotif,
   });
 
+  useEffect(() => {
+    if (chatbotOpen) {
+      setDrawerOpen(false);
+      setNotifOpen(false);
+    }
+  }, [chatbotOpen]);
+
   const handleOpenDrawer = () => {
     setNotifOpen(false);
+    closeChatbot();
     setDrawerOpen(true);
   };
 
   const handleToggleNotif = () => {
     setDrawerOpen(false);
+    closeChatbot();
     setNotifOpen((prev) => {
       const next = !prev;
       if (next) void loadPublicHeaderData();
@@ -116,6 +136,14 @@ export function PublicShell({ children }: PublicShellProps) {
   const handleBottomNav = (to: AppRoute) => {
     setDrawerOpen(false);
     setNotifOpen(false);
+    if (to === '/chatbot') {
+      if (chatbotOpen) {
+        closeChatbot();
+      } else {
+        openChatbot();
+      }
+      return;
+    }
     navigate(to);
   };
 
@@ -239,7 +267,7 @@ export function PublicShell({ children }: PublicShellProps) {
       label: 'Chatbot',
       to: '/chatbot',
       icon: MessageCircle,
-      active: route === '/chatbot',
+      active: chatbotOpen || route === '/chatbot',
     },
   ];
 
@@ -264,8 +292,8 @@ export function PublicShell({ children }: PublicShellProps) {
         <div className="max-w-6xl mx-auto h-full flex items-center justify-between gap-3">
           <div className="flex items-center gap-2.5 min-w-0">
             <button
+              ref={drawerTriggerRef}
               type="button"
-              onPointerDown={(e) => e.stopPropagation()}
               onClick={handleOpenDrawer}
               aria-label="Abrir menu lateral"
               aria-expanded={drawerOpen}
@@ -281,7 +309,7 @@ export function PublicShell({ children }: PublicShellProps) {
             >
               <div className="w-8 h-8 rounded-lg overflow-hidden border border-[#D4AF37]/40 shrink-0 bg-[#0A0C10]">
                 <ResilientImage
-                  src={BELA_MULHER_ASSETS.chatbotAvatar}
+                  src={brandAvatar}
                   alt="Bela Mulher"
                   className="w-full h-full object-cover"
                 />
@@ -419,6 +447,11 @@ export function PublicShell({ children }: PublicShellProps) {
       {/* Main Content with clearance for fixed bottom nav */}
       <main className="flex-1 relative z-10 pb-[76px]">{children}</main>
 
+      {/* Floating Public Chatbot Window (preserves visible page & scroll position) */}
+      {(chatbotOpen || route === '/chatbot') && (
+        <BelaChatbotView floating onClose={closeChatbot} />
+      )}
+
       {/* Fixed Bottom Navigation — 4 destinations */}
       <nav
         aria-label="Navegação inferior fixa"
@@ -465,7 +498,6 @@ export function PublicShell({ children }: PublicShellProps) {
 
           <aside
             ref={drawerRef}
-            onPointerDown={(e) => e.stopPropagation()}
             aria-label="Menu lateral Bela Mulher"
             className="relative z-10 w-[300px] max-w-[85vw] h-full bg-[#090B0F] border-r border-[#D4AF37]/20 flex flex-col shadow-2xl"
           >
@@ -493,7 +525,7 @@ export function PublicShell({ children }: PublicShellProps) {
             <div className="px-5 py-4 border-b border-[#D4AF37]/14 flex items-center gap-3.5">
               <div className="w-12 h-12 rounded-2xl overflow-hidden border border-[#D4AF37]/45 shadow-[0_10px_24px_-10px_rgba(212,175,55,0.45)] shrink-0">
                 <ResilientImage
-                  src={BELA_MULHER_ASSETS.chatbotAvatar}
+                  src={brandAvatar}
                   alt="Perfil Bela Mulher"
                   className="w-full h-full object-cover"
                 />

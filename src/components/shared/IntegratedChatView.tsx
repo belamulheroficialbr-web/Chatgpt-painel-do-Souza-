@@ -15,6 +15,7 @@ import { apiRequest } from '../../utils/apiClient';
 import { formatDateTime } from '../../utils/formatters';
 import { deleteUserUpload, uploadToStorage } from '../../utils/storageUpload';
 import { ChatCompactMenu } from './ChatCompactMenu';
+import { EmojiPickerPopover } from './EmojiPickerPopover';
 import { ProfileAvatar3D } from './ProfileAvatar3D';
 import { Modal } from '../ui/Modal';
 import { ResilientImage } from '../ui/ResilientImage';
@@ -173,6 +174,23 @@ export function IntegratedChatView({ fullHeight: _fullHeight = false }: Integrat
     const nextHeight = Math.min(el.scrollHeight, 80);
     el.style.height = `${nextHeight}px`;
     el.style.overflowY = el.scrollHeight > 80 ? 'auto' : 'hidden';
+  };
+
+  const handleInsertEmoji = (emoji: string) => {
+    const el = textareaRef.current;
+    if (!el) {
+      setReplyText((prev) => `${prev}${emoji}`);
+      return;
+    }
+    const start = el.selectionStart ?? replyText.length;
+    const end = el.selectionEnd ?? replyText.length;
+    const next = `${replyText.slice(0, start)}${emoji}${replyText.slice(end)}`;
+    setReplyText(next);
+    requestAnimationFrame(() => {
+      el.focus();
+      const pos = start + emoji.length;
+      el.setSelectionRange(pos, pos);
+    });
   };
 
   const getParticipantInfo = (conv: IntegratedConversation) => {
@@ -357,8 +375,8 @@ export function IntegratedChatView({ fullHeight: _fullHeight = false }: Integrat
       <div
         className={`ps-surface rounded-2xl flex flex-col md:flex-row border border-[#D4AF37]/20 bg-[#07090E] shadow-[0_20px_50px_-20px_rgba(0,0,0,0.9)] ${
           hasConversations
-            ? 'min-h-[380px] h-[480px] sm:h-[540px] max-h-[calc(100dvh-165px)]'
-            : 'min-h-[300px] max-h-[380px]'
+            ? 'min-h-[300px] h-[min(500px,78dvh)] sm:h-[540px] max-h-[min(620px,calc(100dvh-165px))]'
+            : 'min-h-[280px] max-h-[360px]'
         }`}
       >
         {/* Slim Desktop Conversation Rail (only shown when conversations exist) */}
@@ -659,29 +677,18 @@ export function IntegratedChatView({ fullHeight: _fullHeight = false }: Integrat
                       </div>
                     )}
 
-                    {/* Ferramentas em Grade 2 Colunas */}
-                    <div className="grid grid-cols-2 gap-1.5 pt-1.5 border-t ps-hairline">
+                    {/* Atualização da lista de conversas */}
+                    <div className="pt-1.5 border-t ps-hairline">
                       <button
                         type="button"
                         onClick={() => {
                           close();
                           void loadConversations();
                         }}
-                        className="flex items-center justify-center gap-1.5 px-2 py-1.5 rounded-lg text-[11px] text-[#D5CFC4] bg-white/[0.04] hover:bg-white/[0.08]"
+                        className="w-full flex items-center justify-center gap-1.5 px-2 py-1.5 rounded-lg text-[11px] text-[#D5CFC4] bg-white/[0.04] hover:bg-white/[0.08]"
                       >
                         <RefreshCw className="w-3 h-3 text-[#E6C567]" />
-                        <span>Atualizar</span>
-                      </button>
-                      <button
-                        type="button"
-                        onClick={() => {
-                          close();
-                          setModalOpen(true);
-                        }}
-                        className="flex items-center justify-center gap-1.5 px-2 py-1.5 rounded-lg text-[11px] font-medium text-[#F3D578] bg-[#D4AF37]/12 hover:bg-[#D4AF37]/20"
-                      >
-                        <Plus className="w-3 h-3" />
-                        <span>Nova conversa</span>
+                        <span>Atualizar conversas</span>
                       </button>
                     </div>
                   </div>
@@ -818,6 +825,11 @@ export function IntegratedChatView({ fullHeight: _fullHeight = false }: Integrat
             )}
 
             <div className="flex items-center gap-1 rounded-xl bg-[#111520] border border-[#D4AF37]/28 focus-within:border-[#D4AF37]/65 px-1.5 py-1 transition-colors">
+              <EmojiPickerPopover
+                onSelect={handleInsertEmoji}
+                buttonClassName="w-8 h-8"
+              />
+
               <label
                 title="Anexar imagem"
                 className="w-8 h-8 rounded-lg inline-flex items-center justify-center text-[#E6C567] hover:bg-white/[0.06] cursor-pointer shrink-0 transition-colors"

@@ -1,6 +1,6 @@
 {
-  "name": "PS — Painel do Souza",
-  "description": "Painel administrativo profissional preto e dourado para gerenciamento completo de vitrine digital, produtos, estoque, pedidos, clientes, financeiro e atendimento.",
+  "name": "BELA MULHER",
+  "description": "Bela Mulher — Salão & Estética. Gerenciamento completo de vitrine digital, produtos, estoque, pedidos, clientes, financeiro e atendimento.",
   "requestFramePermissions": ["microphone"],
   "majorCapabilities": ["MAJOR_CAPABILITY_SERVER_SIDE_GEMINI_API"]
 }

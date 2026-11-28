@@ -27,7 +27,6 @@ import { ProfessionalPortal } from './portals/ProfessionalPortal';
 import { PublicShell } from './components/public/PublicShell';
 import { PublicHome } from './components/public/PublicHome';
 import { PublicVitrineView } from './components/public/PublicVitrineView';
-import { BelaChatbotView } from './components/public/BelaChatbotView';
 import {
   BusinessInfoView,
   PWAView,
@@ -363,7 +362,7 @@ function AppGate() {
       case '/vitrine':
         return <PublicVitrineView />;
       case '/chatbot':
-        return <BelaChatbotView />;
+        return <PublicHome />;
       case '/rede-social':
         return <SocialMediaView />;
       case '/informacoes':

@@ -1,6 +1,10 @@
 import fs from 'node:fs';
 import path from 'node:path';
-import type { PanelState } from '../src/types/panel.ts';
+import type {
+  AdminAgentMessage,
+  KnowledgeBaseEntry,
+  PanelState,
+} from '../src/types/panel.ts';
 import {
   EMPTY_BUSINESS_INFO,
   normalizeBusinessInfo,
@@ -149,6 +153,8 @@ export interface ServerDatabase {
   gallery: GalleryItemRecord[];
   conversations: IntegratedConversation[];
   userNotifications: UserNotificationRecord[];
+  knowledgeBase: KnowledgeBaseEntry[];
+  adminAgentMessages: AdminAgentMessage[];
 }
 
 export const INITIAL_PANEL_DATA: PanelState = {
@@ -231,6 +237,8 @@ export function readDb(): ServerDatabase {
       gallery: [],
       conversations: [],
       userNotifications: [],
+      knowledgeBase: [],
+      adminAgentMessages: [],
     };
     writeDb(initial);
     return initial;
@@ -265,6 +273,10 @@ export function readDb(): ServerDatabase {
       userNotifications: Array.isArray(parsed.userNotifications)
         ? parsed.userNotifications
         : [],
+      knowledgeBase: Array.isArray(parsed.knowledgeBase) ? parsed.knowledgeBase : [],
+      adminAgentMessages: Array.isArray(parsed.adminAgentMessages)
+        ? parsed.adminAgentMessages
+        : [],
     };
   } catch {
     return {
@@ -276,6 +288,8 @@ export function readDb(): ServerDatabase {
       gallery: [],
       conversations: [],
       userNotifications: [],
+      knowledgeBase: [],
+      adminAgentMessages: [],
     };
   }
 }

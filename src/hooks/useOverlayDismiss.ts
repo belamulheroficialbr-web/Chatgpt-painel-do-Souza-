@@ -24,6 +24,7 @@ interface UseOverlayDismissOptions {
   disabled?: boolean;
   lockScroll?: boolean;
   closeOnEsc?: boolean;
+  closeOnOutsidePointer?: boolean;
 }
 
 export function useOverlayDismiss({
@@ -34,7 +35,8 @@ export function useOverlayDismiss({
   disabled = false,
   lockScroll = false,
   closeOnEsc = true,
-}: UseOverlayDismissOptions) {
+  closeOnOutsidePointer = true,
+}: UseOverlayDismissOptions): string {
   const overlayId = useId();
   const onDismissRef = useRef(onDismiss);
   onDismissRef.current = onDismiss;
@@ -55,7 +57,7 @@ export function useOverlayDismiss({
     };
 
     const handlePointerDown = (e: PointerEvent) => {
-      if (disabled || !containerRef?.current) return;
+      if (!closeOnOutsidePointer || disabled || !containerRef?.current) return;
       if (!isTopOverlay(overlayId)) return;
       const target = e.target as Node | null;
       if (!target) return;
@@ -70,9 +72,9 @@ export function useOverlayDismiss({
       onDismissRef.current();
     };
 
-    window.addEventListener('keydown', handleKeyDown);
-    if (containerRef) {
-      document.addEventListener('pointerdown', handlePointerDown);
+    window.addEventListener('keydown', handleKeyDown, true);
+    if (closeOnOutsidePointer && containerRef) {
+      document.addEventListener('pointerdown', handlePointerDown, true);
     }
 
     const prevOverflow = document.body.style.overflow;
@@ -82,13 +84,23 @@ export function useOverlayDismiss({
 
     return () => {
       unregister();
-      window.removeEventListener('keydown', handleKeyDown);
-      if (containerRef) {
-        document.removeEventListener('pointerdown', handlePointerDown);
+      window.removeEventListener('keydown', handleKeyDown, true);
+      if (closeOnOutsidePointer && containerRef) {
+        document.removeEventListener('pointerdown', handlePointerDown, true);
       }
       if (lockScroll) {
         document.body.style.overflow = prevOverflow;
       }
     };
-  }, [open, containerRef, disabled, lockScroll, closeOnEsc, overlayId]);
+  }, [
+    open,
+    containerRef,
+    disabled,
+    lockScroll,
+    closeOnEsc,
+    closeOnOutsidePointer,
+    overlayId,
+  ]);
+
+  return overlayId;
 }

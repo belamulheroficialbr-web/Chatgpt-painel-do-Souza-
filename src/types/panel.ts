@@ -274,6 +274,67 @@ export interface BrandConfig {
   loginTitle: string;
 }
 
+export type AgentSpecialistId =
+  | 'atendimento'
+  | 'comercial'
+  | 'aprendizado'
+  | 'tecnico';
+
+export type KnowledgeCategory =
+  | 'Atendimento'
+  | 'Comercial'
+  | 'Serviços'
+  | 'Políticas'
+  | 'Técnico';
+
+export interface KnowledgeBaseEntry {
+  id: string;
+  category: KnowledgeCategory;
+  title: string;
+  content: string;
+  active: boolean;
+  approvedBy: string;
+  createdAt: string;
+  updatedAt: string;
+}
+
+export type AgentActionType =
+  | 'knowledge_add'
+  | 'knowledge_update'
+  | 'knowledge_toggle'
+  | 'knowledge_delete'
+  | 'product_update_stock'
+  | 'product_update_price'
+  | 'vitrine_update'
+  | 'ticket_status'
+  | 'appointment_status';
+
+export interface PendingAgentAction {
+  id: string;
+  specialist: AgentSpecialistId;
+  actionType: AgentActionType;
+  title: string;
+  summary: string;
+  payload: Record<string, unknown>;
+  status: 'pending' | 'approved' | 'rejected';
+  createdAt: string;
+  resolvedAt?: string;
+  resolvedBy?: string;
+  executionResult?: string;
+}
+
+export interface AdminAgentMessage {
+  id: string;
+  role: 'user' | 'assistant';
+  content: string;
+  specialist?: AgentSpecialistId;
+  routingReason?: string;
+  executedTool?: string;
+  pendingAction?: PendingAgentAction;
+  provider?: 'groq' | 'gemini' | 'system';
+  createdAt: string;
+}
+
 export interface PanelState {
   vitrine: VitrineConfig;
   banners: Banner[];

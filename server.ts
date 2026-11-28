@@ -67,6 +67,15 @@ import {
   recordFailedLoginAttempt,
   recordSuccessfulLogin,
 } from './server/loginGuard.ts';
+import {
+  callPrimaryGroqWithResilience,
+  resolvePendingAgentAction,
+  runMasterAgentCommand,
+} from './server/agentOrchestrator.ts';
+import {
+  matchCatalogProductsForReply,
+  resolveBagIntentAndActions,
+} from './server/chatbotCatalog.ts';
 
 interface AuthenticatedRequest extends Request {
   authUser?: ServerUser;
@@ -1569,6 +1578,79 @@ async function startServer() {
     });
   });
 
+  app.post('/api/storefront/coupon-preview', (req: Request, res: Response) => {
+    const couponCode = String(req.body?.couponCode || '').trim().toUpperCase();
+    const rawSubtotal = Number(req.body?.subtotal) || 0;
+    const subtotal = Math.max(0, rawSubtotal);
+
+    if (!couponCode) {
+      res.json({ valid: false, discount: 0, finalTotal: subtotal, message: '' });
+      return;
+    }
+
+    const db = readDb();
+    const coupon = db.panelData.coupons.find(
+      (c) => c.active && c.code.toUpperCase() === couponCode
+    );
+    if (!coupon) {
+      res.json({
+        valid: false,
+        discount: 0,
+        finalTotal: subtotal,
+        message: 'Cupom não encontrado ou inativo.',
+      });
+      return;
+    }
+
+    const notExpired =
+      !coupon.expiresAt ||
+      new Date(`${coupon.expiresAt.slice(0, 10)}T23:59:59`) >= new Date();
+    if (!notExpired) {
+      res.json({
+        valid: false,
+        discount: 0,
+        finalTotal: subtotal,
+        message: 'Cupom expirado.',
+      });
+      return;
+    }
+
+    const underLimit =
+      coupon.maxUses === null || coupon.usedCount < coupon.maxUses;
+    if (!underLimit) {
+      res.json({
+        valid: false,
+        discount: 0,
+        finalTotal: subtotal,
+        message: 'Limite de uso do cupom atingido.',
+      });
+      return;
+    }
+
+    if (subtotal < coupon.minOrderValue) {
+      res.json({
+        valid: false,
+        discount: 0,
+        finalTotal: subtotal,
+        message: `Pedido mínimo de R$ ${coupon.minOrderValue.toFixed(2).replace('.', ',')} para usar este cupom.`,
+      });
+      return;
+    }
+
+    const discount =
+      coupon.discountType === 'percentage'
+        ? Math.min(subtotal, (subtotal * coupon.discountValue) / 100)
+        : Math.min(subtotal, coupon.discountValue);
+
+    res.json({
+      valid: true,
+      code: coupon.code,
+      discount,
+      finalTotal: Math.max(0, subtotal - discount),
+      message: `Cupom ${coupon.code} aplicado.`,
+    });
+  });
+
   app.get(
     '/api/client/orders',
     requireRole('cliente'),
@@ -2835,6 +2917,29 @@ async function startServer() {
     const categoryMap = new Map(categories.map((c) => [c.id, c.name]));
     const activeProducts = products.filter((p) => p.active);
 
+    const rawBagItems = Array.isArray(req.body?.bagItems) ? req.body.bagItems : [];
+    const currentBag: Array<{ productId: string; quantity: number }> = rawBagItems
+      .filter(
+        (b: unknown): b is { productId: string; quantity: number } =>
+          Boolean(b) &&
+          typeof b === 'object' &&
+          typeof (b as { productId?: unknown }).productId === 'string'
+      )
+      .map((b: { productId: string; quantity: number }) => ({
+        productId: b.productId,
+        quantity: Math.max(0, Math.floor(Number(b.quantity) || 0)),
+      }));
+
+    const currentBagSummaryLines = currentBag
+      .map((entry) => {
+        const prod = activeProducts.find((p) => p.id === entry.productId);
+        if (!prod || entry.quantity <= 0) return '';
+        const unit =
+          prod.promoPrice && prod.promoPrice > 0 ? prod.promoPrice : prod.price;
+        return `- ${entry.quantity}x "${prod.name}" (R$ ${unit.toFixed(2).replace('.', ',')} un. | Estoque total: ${prod.stock})`;
+      })
+      .filter(Boolean);
+
     const publicProductsSummary = activeProducts.map((p) => {
       const regularPrice = `R$ ${p.price.toFixed(2).replace('.', ',')}`;
       const promoPrice =
@@ -2878,6 +2983,16 @@ async function startServer() {
         ? `Catálogo real e estoque oficial da ${vitrineStoreName} (dados consultados diretamente do banco de dados):\n${publicProductsSummary.join('\n')}`
         : `Catálogo de produtos da ${vitrineStoreName}: atualmente não há produtos cadastrados na vitrine (0 produtos no catálogo).`;
 
+    const activeKnowledgeRules = (db.knowledgeBase || [])
+      .filter((k) => k.active)
+      .slice(0, 30)
+      .map((k) => `- [${k.category}] ${k.title}: ${k.content}`);
+
+    const knowledgeSection =
+      activeKnowledgeRules.length > 0
+        ? `BASE DE CONHECIMENTO OFICIAL SUPERVISIONADA (regras e serviços aprovados pelo ADM):\n${activeKnowledgeRules.join('\n')}`
+        : '';
+
     const systemInstruction = [
       'Você é a assistente virtual oficial e consultora de beleza do salão e clínica de estética Bela Mulher.',
       'Apresente-se sempre exclusivamente como a consultora virtual da Bela Mulher. NUNCA se apresente como ChatGPT, modelo da OpenAI ou qualquer assistente genérico.',
@@ -2890,6 +3005,7 @@ async function startServer() {
         ? `- Categorias ativas cadastradas: ${categories.filter((c) => c.active).map((c) => c.name).join(', ')}`
         : '',
       catalogSection,
+      knowledgeSection,
       publicProfessionals.length > 0
         ? `- Profissionais disponíveis:\n${publicProfessionals.join('\n')}`
         : '',
@@ -2904,6 +3020,9 @@ async function startServer() {
       '7. Quando a visitante perguntar sobre um dado comercial não cadastrado acima, informe com gentileza que confirmará com a equipe do salão ou oriente a consultar a página Informações.',
       '8. Nunca invente pedidos existentes, preços fora do catálogo ou dados privados de clientes, e nunca afirme que realizou pagamentos ou agendamentos sem confirmação real do sistema.',
       '9. Caso a cliente anexe uma foto, informe com acolhimento que avaliações estéticas visuais completas e diagnósticos capilares/faciais são realizados presencialmente no estúdio por nossas especialistas, e forneça as orientações gerais de cuidados e agendamento.',
+      '10. REGRA OBRIGATÓRIA DE PROCEDIMENTOS E SERVIÇOS NÃO CADASTRADOS: A assistente somente pode confirmar, explicar ou oferecer serviços que estejam efetivamente cadastrados nos dados do salão (ou aprovados na Base de Conhecimento Oficial acima). Se o cliente perguntar sobre Botox, preenchimento labial, ou qualquer procedimento, produto ou serviço não cadastrado, você DEVE responder obrigatoriamente com o seguinte aviso: "Esse procedimento não consta entre os serviços cadastrados da Bela Mulher. Para confirmar se existe disponibilidade, recomendamos consultar diretamente nossa equipe." É terminantemente proibido assumir que o salão realiza procedimentos não cadastrados, dar explicações médicas/estéticas sobre eles ou tratá-los como oferecidos pelo estabelecimento.',
+      '11. RESTRIÇÃO RIGOROSA DE DESCRIÇÃO DE PRODUTOS: Proíba a criação de benefícios, composição, características, indicações e recomendações técnicas que não estejam explicitamente cadastradas na descrição real do produto no banco de dados. Se o produto possuir descrição genérica ou curta (ex: "Shampoo de nutrição intensa DEMO"), descreva-o exatamente com base nos dados oficiais e evite inventar ingredientes, texturas ou propriedades terapêuticas não informadas.',
+      '12. IDENTIFICAÇÃO DE PRODUTOS DEMO: Os itens cadastrados com o prefixo "DEMO" são produtos de demonstração e testes cadastrados na vitrine. Quando citá-los, trate-os como itens de demonstração/mostruário disponíveis para testes no sistema.',
     ]
       .filter(Boolean)
       .join('\n');
@@ -2923,6 +3042,107 @@ async function startServer() {
             (h as { role?: string }).role === 'model') &&
           typeof (h as { text?: unknown }).text === 'string'
       );
+
+    const buildDynamicBagPrompt = (
+      resolution: ReturnType<typeof resolveBagIntentAndActions>
+    ): string => {
+      const partsList: string[] = [];
+      if (currentBagSummaryLines.length > 0) {
+        partsList.push(
+          `SACOLA ATUAL DA CLIENTE:\n${currentBagSummaryLines.join('\n')}`
+        );
+      } else {
+        partsList.push('SACOLA ATUAL DA CLIENTE: vazia (0 itens).');
+      }
+
+      if (resolution.intent === 'none') {
+        partsList.push(
+          'REGRA ANTI-SIMULAÇÃO DA SACOLA: NENHUMA alteração na sacola foi executada nesta mensagem. É TERMINANTEMENTE PROIBIDO afirmar, confirmar ou simular que adicionou, aumentou, diminuiu ou removeu qualquer item da sacola.'
+        );
+      } else if (resolution.intent === 'open_bag' || resolution.actions.some((a) => a.type === 'open_bag')) {
+        partsList.push(
+          'AÇÃO REAL DE NAVEGAÇÃO DA SACOLA ACIONADA: O aplicativo está abrindo a sacola de compras na tela do cliente neste exato momento. NUNCA diga que não consegue abrir a sacola diretamente ou que o cliente precisa procurar o botão. Confirme com gentileza e entusiasmo que a sacola de compras está sendo aberta na tela para que o cliente possa visualizar os produtos, quantidades, valores e finalizar o pedido.'
+        );
+      } else if (resolution.intent === 'clear') {
+        if (resolution.actions.length > 0) {
+          partsList.push(
+            'AÇÃO REAL VALIDADA NA SACOLA (o aplicativo esvaziará a sacola imediatamente após esta resposta): todos os itens serão removidos da sacola.'
+          );
+        } else {
+          partsList.push(
+            'NENHUMA REMOÇÃO FOI EXECUTADA (a sacola já está vazia). Não afirme que removeu itens.'
+          );
+        }
+      } else if (resolution.intent === 'remove') {
+        const removeLines = resolution.actions
+          .filter((a): a is Extract<typeof a, { type: 'remove' }> => a.type === 'remove')
+          .map((a) =>
+            typeof a.quantity === 'number' && a.quantity > 0
+              ? `- Remover ${a.quantity}x unidade(s) de "${a.product.name}"`
+              : `- Remover "${a.product.name}" por completo da sacola`
+          );
+
+        if (removeLines.length > 0) {
+          partsList.push(
+            `AÇÃO REAL VALIDADA DE REMOÇÃO NA SACOLA (o aplicativo executará imediatamente após esta resposta):\n${removeLines.join('\n')}\nConfirme com cordialidade exatamente o que foi removido.`
+          );
+        } else {
+          partsList.push(
+            'NENHUM ITEM FOI REMOVIDO DA SACOLA (item não encontrado na sacola ou sacola vazia). É TERMINANTEMENTE PROIBIDO afirmar que removeu o item.'
+          );
+        }
+      } else if (resolution.intent === 'add') {
+        const addLines = resolution.actions
+          .filter((a): a is Extract<typeof a, { type: 'add' }> => a.type === 'add')
+          .map((a) => {
+            const unit =
+              a.product.promoPrice && a.product.promoPrice > 0
+                ? a.product.promoPrice
+                : a.product.price;
+            return `- +${a.quantity}x "${a.product.name}" (R$ ${unit.toFixed(2).replace('.', ',')} un., estoque real: ${a.product.stock})`;
+          });
+
+        if (addLines.length > 0) {
+          partsList.push(
+            `AÇÃO REAL VALIDADA NA SACOLA (o aplicativo executará imediatamente após esta resposta):\n${addLines.join('\n')}\nResponda com cordialidade citando os nomes e valores reais dos produtos acima. NÃO invente itens extras.`
+          );
+        } else {
+          partsList.push(
+            'NENHUM ITEM FOI ADICIONADO À SACOLA (produto inexistente no catálogo ou estoque insuficiente). É TERMINANTEMENTE PROIBIDO afirmar que adicionou o item à sacola.'
+          );
+        }
+      }
+
+      if (resolution.stockWarnings.length > 0) {
+        partsList.push(
+          `AVISOS REAIS DA SACOLA / ESTOQUE:\n${resolution.stockWarnings.map((w) => `- ${w}`).join('\n')}`
+        );
+      }
+
+      if (resolution.unresolvedSegments.length > 0) {
+        partsList.push(
+          `ITENS NÃO ENCONTRADOS NO CADASTRO (recuse gentilmente sem confirmar operação): ${resolution.unresolvedSegments.join(' | ')}`
+        );
+      }
+
+      return partsList.join('\n');
+    };
+
+    const mergeReplyAndActionProducts = (
+      replyText: string,
+      actions: ReturnType<typeof resolveBagIntentAndActions>['actions']
+    ) => {
+      const replyMatches = matchCatalogProductsForReply(replyText, activeProducts);
+      const seen = new Set(replyMatches.map((p) => p.id));
+      const merged = [...replyMatches];
+      for (const act of actions) {
+        if (act.type === 'add' && !seen.has(act.product.id)) {
+          seen.add(act.product.id);
+          merged.push(act.product);
+        }
+      }
+      return merged.slice(0, 10);
+    };
 
     // PRIMARY INTEGRATION: Groq API with openai/gpt-oss-120b
     if (env.groqApiKey) {
@@ -2965,6 +3185,13 @@ async function startServer() {
           }
         }
 
+        const bagResolution = resolveBagIntentAndActions({
+          userText: userMessageText,
+          history: safeHistory,
+          activeProducts,
+          currentBag,
+        });
+
         if (!userMessageText && audio?.data) {
           userMessageText = 'A cliente enviou uma mensagem de voz com dúvidas sobre os serviços.';
         }
@@ -2974,8 +3201,15 @@ async function startServer() {
             : '[A cliente anexou uma foto/imagem no chat]';
         }
 
+        const fullSystemPrompt = [
+          systemInstruction,
+          buildDynamicBagPrompt(bagResolution),
+        ]
+          .filter(Boolean)
+          .join('\n\n');
+
         const groqMessages = [
-          { role: 'system' as const, content: systemInstruction },
+          { role: 'system' as const, content: fullSystemPrompt },
           ...safeHistory.map((h: ChatbotHistoryItem) => ({
             role: h.role === 'model' ? ('assistant' as const) : ('user' as const),
             content: h.text.slice(0, 1500),
@@ -2983,33 +3217,25 @@ async function startServer() {
           { role: 'user' as const, content: userMessageText },
         ];
 
-        const groqResponse = await fetch('https://api.groq.com/openai/v1/chat/completions', {
-          method: 'POST',
-          headers: {
-            'Content-Type': 'application/json',
-            'Authorization': `Bearer ${env.groqApiKey}`,
-          },
-          body: JSON.stringify({
-            model: 'openai/gpt-oss-120b',
-            messages: groqMessages,
-            max_tokens: 500,
-            temperature: 0.6,
-          }),
+        const groqRes = await callPrimaryGroqWithResilience({
+          messages: groqMessages,
+          maxTokens: 500,
+          temperature: 0.6,
         });
 
-        if (groqResponse.ok) {
-          const groqData = (await groqResponse.json()) as any;
-          const reply = String(groqData?.choices?.[0]?.message?.content || '').trim();
-          if (reply) {
-            res.json({ reply });
-            return;
-          }
-        } else {
-          const errData = (await groqResponse.json().catch(() => ({}))) as any;
-          console.error(
-            `[chatbot] Groq error (${groqResponse.status}):`,
-            errData?.error?.message || 'Erro desconhecido'
+        if (groqRes.ok) {
+          const matchedProducts = mergeReplyAndActionProducts(
+            groqRes.text,
+            bagResolution.actions
           );
+          res.json({
+            reply: groqRes.text,
+            products: matchedProducts,
+            bagActions: bagResolution.actions,
+            bagWarnings: bagResolution.stockWarnings,
+            openBag: bagResolution.actions.some((a) => a.type === 'open_bag'),
+          });
+          return;
         }
       } catch (groqErr) {
         console.error('[chatbot] Groq request failed, trying fallback if configured:', groqErr);
@@ -3019,6 +3245,13 @@ async function startServer() {
     // ALTERNATIVE / FALLBACK: Google Gemini API (preserved intact)
     if (env.geminiApiKey) {
       try {
+        const bagResolution = resolveBagIntentAndActions({
+          userText: text,
+          history: safeHistory,
+          activeProducts,
+          currentBag,
+        });
+
         const geminiHistory = safeHistory.map((h: ChatbotHistoryItem) => ({
           role: h.role,
           parts: [{ text: h.text.slice(0, 1500) }],
@@ -3043,13 +3276,28 @@ async function startServer() {
             },
           ],
           config: {
-            systemInstruction,
+            systemInstruction: [
+              systemInstruction,
+              buildDynamicBagPrompt(bagResolution),
+            ]
+              .filter(Boolean)
+              .join('\n\n'),
           },
         });
 
         const reply = (response.text || '').trim();
         if (reply) {
-          res.json({ reply });
+          const matchedProducts = mergeReplyAndActionProducts(
+            reply,
+            bagResolution.actions
+          );
+          res.json({
+            reply,
+            products: matchedProducts,
+            bagActions: bagResolution.actions,
+            bagWarnings: bagResolution.stockWarnings,
+            openBag: bagResolution.actions.some((a) => a.type === 'open_bag'),
+          });
           return;
         }
       } catch (geminiErr: unknown) {
@@ -3081,6 +3329,7 @@ async function startServer() {
       'REGRA DE SEGURANÇA: Nunca invente preços, disponibilidade de horários, estoque ou dados comerciais não informados.',
       'Quando não souber com certeza uma informação, oriente gentilmente que confirmará com a equipe profissional do salão.',
       'Nunca afirme que realizou pagamentos ou agendamentos sem confirmação real do sistema.',
+      'REGRA OBRIGATÓRIA DE PROCEDIMENTOS NÃO CADASTRADOS: Se o cliente perguntar sobre Botox, preenchimento labial ou qualquer procedimento não cadastrado, responda obrigatoriamente: "Esse procedimento não consta entre os serviços cadastrados da Bela Mulher. Para confirmar se existe disponibilidade, recomendamos consultar diretamente nossa equipe."',
     ].join('\n');
 
     const checkVision = _req.query?.vision === 'true';
@@ -3151,6 +3400,153 @@ async function startServer() {
       });
     }
   });
+
+  // 16. ADM Master Agent & Supervised Knowledge Base (Single Chat — Strictly Admin Only)
+  app.get(
+    '/api/admin/agent/state',
+    requireRole('admin'),
+    (_req: AuthenticatedRequest, res: Response) => {
+      res.setHeader('Cache-Control', 'no-store');
+      const db = readDb();
+      const envStatus = getServerEnvStatus();
+      res.json({
+        messages: db.adminAgentMessages,
+        knowledgeBase: db.knowledgeBase,
+        providers: {
+          groqConfigured: envStatus.groqConfigured,
+          geminiConfigured: envStatus.geminiConfigured,
+        },
+      });
+    }
+  );
+
+  app.post(
+    '/api/admin/agent/message',
+    requireRole('admin'),
+    async (req: AuthenticatedRequest, res: Response) => {
+      const text = String(req.body?.text || '').trim();
+      if (!text) {
+        res.status(400).json({ error: 'Digite uma mensagem ou comando para o Agente Mestre.' });
+        return;
+      }
+      try {
+        const result = await runMasterAgentCommand({
+          text,
+          adminName: req.authUser?.name || 'Administrador',
+        });
+        const db = readDb();
+        res.json({
+          userMessage: result.userMessage,
+          assistantMessage: result.assistantMessage,
+          knowledgeBase: db.knowledgeBase,
+        });
+      } catch (err) {
+        console.error('[admin/agent] Execution error:', err);
+        res.status(500).json({
+          error: 'Não foi possível processar a solicitação neste momento.',
+        });
+      }
+    }
+  );
+
+  app.post(
+    '/api/admin/agent/approve',
+    requireRole('admin'),
+    (req: AuthenticatedRequest, res: Response) => {
+      const messageId = String(req.body?.messageId || '').trim();
+      const actionId = String(req.body?.actionId || '').trim();
+      if (!messageId || !actionId) {
+        res.status(400).json({ error: 'Identificadores da ação inválidos.' });
+        return;
+      }
+      const result = resolvePendingAgentAction({
+        messageId,
+        actionId,
+        decision: 'approve',
+        adminName: req.authUser?.name || 'Administrador',
+      });
+      if (!result.ok) {
+        res.status(400).json({ error: result.error });
+        return;
+      }
+      res.json({
+        ok: true,
+        message: result.message,
+        knowledgeBase: result.knowledgeBase,
+      });
+    }
+  );
+
+  app.post(
+    '/api/admin/agent/reject',
+    requireRole('admin'),
+    (req: AuthenticatedRequest, res: Response) => {
+      const messageId = String(req.body?.messageId || '').trim();
+      const actionId = String(req.body?.actionId || '').trim();
+      if (!messageId || !actionId) {
+        res.status(400).json({ error: 'Identificadores da ação inválidos.' });
+        return;
+      }
+      const result = resolvePendingAgentAction({
+        messageId,
+        actionId,
+        decision: 'reject',
+        adminName: req.authUser?.name || 'Administrador',
+      });
+      if (!result.ok) {
+        res.status(400).json({ error: result.error });
+        return;
+      }
+      res.json({
+        ok: true,
+        message: result.message,
+        knowledgeBase: result.knowledgeBase,
+      });
+    }
+  );
+
+  app.post(
+    '/api/admin/agent/clear',
+    requireRole('admin'),
+    (_req: AuthenticatedRequest, res: Response) => {
+      const db = readDb();
+      db.adminAgentMessages = [];
+      writeDb(db);
+      res.json({ ok: true });
+    }
+  );
+
+  app.post(
+    '/api/admin/agent/delete-messages',
+    requireRole('admin'),
+    (req: AuthenticatedRequest, res: Response) => {
+      const rawIds = Array.isArray(req.body?.messageIds) ? req.body.messageIds : [];
+      const idsToDelete = new Set(
+        rawIds
+          .filter(
+            (id: unknown): id is string =>
+              typeof id === 'string' && id.trim().length > 0
+          )
+          .map((id: string) => id.trim())
+      );
+      if (idsToDelete.size === 0) {
+        res.status(400).json({ error: 'Selecione ao menos uma mensagem para excluir.' });
+        return;
+      }
+      const db = readDb();
+      const beforeCount = db.adminAgentMessages.length;
+      db.adminAgentMessages = db.adminAgentMessages.filter(
+        (m) => !idsToDelete.has(m.id)
+      );
+      const deletedCount = beforeCount - db.adminAgentMessages.length;
+      writeDb(db);
+      res.json({
+        ok: true,
+        deletedCount,
+        messages: db.adminAgentMessages,
+      });
+    }
+  );
 
   // Prevent Vite dev middleware or static serving from exposing server code, DB files, or env configs
   app.use((req: Request, res: Response, next: NextFunction) => {

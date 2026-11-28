@@ -1,5 +1,6 @@
 import React, { useEffect, useMemo, useRef, useState } from 'react';
 import {
+  Bot,
   Check,
   CheckCheck,
   ImagePlus,
@@ -18,7 +19,9 @@ import { ChatTicket, TicketStatus } from '../types/panel';
 import { apiRequest } from '../utils/apiClient';
 import { formatDateTime } from '../utils/formatters';
 import { deleteUserUpload, uploadToStorage } from '../utils/storageUpload';
+import { AdminMasterAgentChat } from '../components/chat/AdminMasterAgentChat';
 import { ChatCompactMenu } from '../components/shared/ChatCompactMenu';
+import { EmojiPickerPopover } from '../components/shared/EmojiPickerPopover';
 import { IntegratedChatView } from '../components/shared/IntegratedChatView';
 import { ProfileAvatar3D } from '../components/shared/ProfileAvatar3D';
 import { ConfirmModal } from '../components/ui/ConfirmModal';
@@ -66,7 +69,7 @@ export function ChatModule() {
     deleteChatTicket,
   } = usePanelStore();
 
-  const [chatTab, setChatTab] = useState<'tickets' | 'integrado'>('tickets');
+  const [chatTab, setChatTab] = useState<'agente' | 'tickets' | 'integrado'>('agente');
   const [confirmDeleteTicketId, setConfirmDeleteTicketId] = useState<string | null>(
     null
   );
@@ -168,6 +171,23 @@ export function ChatModule() {
     const nextHeight = Math.min(el.scrollHeight, 80);
     el.style.height = `${nextHeight}px`;
     el.style.overflowY = el.scrollHeight > 80 ? 'auto' : 'hidden';
+  };
+
+  const handleInsertEmoji = (emoji: string) => {
+    const el = textareaRef.current;
+    if (!el) {
+      setReplyText((prev) => `${prev}${emoji}`);
+      return;
+    }
+    const start = el.selectionStart ?? replyText.length;
+    const end = el.selectionEnd ?? replyText.length;
+    const next = `${replyText.slice(0, start)}${emoji}${replyText.slice(end)}`;
+    setReplyText(next);
+    requestAnimationFrame(() => {
+      el.focus();
+      const pos = start + emoji.length;
+      el.setSelectionRange(pos, pos);
+    });
   };
 
   const resolveCustomerAvatar = (ticket: ChatTicket): string | undefined => {
@@ -305,9 +325,22 @@ export function ChatModule() {
 
   return (
     <div className="max-w-4xl mx-auto w-full flex flex-col gap-2.5">
-      {/* Slim Centered Switcher separating Chamados do Painel vs Chat Cliente ↔ Profissional */}
+      {/* Slim Centered Switcher separating Agente Mestre, Chamados do Painel vs Chat Cliente ↔ Profissional */}
       <div className="flex items-center justify-center sm:justify-start shrink-0">
         <div className="inline-flex items-center p-1 rounded-xl ps-surface-subtle border border-[#D4AF37]/20 max-w-full overflow-x-auto">
+          <button
+            type="button"
+            onClick={() => setChatTab('agente')}
+            className={`min-h-[32px] inline-flex items-center gap-1.5 px-3 py-1 rounded-lg text-xs font-medium transition-colors whitespace-nowrap ${
+              chatTab === 'agente'
+                ? 'ps-gold-button font-semibold'
+                : 'text-[#A8A296] hover:text-[#F4EFE6]'
+            }`}
+          >
+            <Bot className="w-3.5 h-3.5 shrink-0" />
+            <span>Agente Mestre</span>
+          </button>
+
           <button
             type="button"
             onClick={() => setChatTab('tickets')}
@@ -347,15 +380,17 @@ export function ChatModule() {
         </div>
       </div>
 
-      {chatTab === 'integrado' ? (
+      {chatTab === 'agente' ? (
+        <AdminMasterAgentChat />
+      ) : chatTab === 'integrado' ? (
         <IntegratedChatView />
       ) : (
         <>
           <div
             className={`ps-surface rounded-2xl flex flex-col md:flex-row border border-[#D4AF37]/20 bg-[#07090E] shadow-[0_20px_50px_-20px_rgba(0,0,0,0.9)] ${
               hasTickets
-                ? 'min-h-[380px] h-[480px] sm:h-[540px] max-h-[calc(100dvh-165px)]'
-                : 'min-h-[300px] max-h-[380px]'
+                ? 'min-h-[300px] h-[min(500px,78dvh)] sm:h-[540px] max-h-[min(620px,calc(100dvh-165px))]'
+                : 'min-h-[280px] max-h-[360px]'
             }`}
           >
             {/* Slim Desktop Ticket Rail (only shown when tickets exist) */}
@@ -690,38 +725,22 @@ export function ChatModule() {
                           </>
                         )}
 
-                        {/* Ferramentas em Grade 2 Colunas */}
-                        <div
-                          className={`grid ${
-                            activeTicket ? 'grid-cols-2' : 'grid-cols-1'
-                          } gap-1.5 pt-1.5 border-t ps-hairline`}
-                        >
-                          <button
-                            type="button"
-                            onClick={() => {
-                              close();
-                              setModalOpen(true);
-                            }}
-                            className="flex items-center justify-center gap-1.5 px-2 py-1.5 rounded-lg text-[11px] font-medium text-[#F3D578] bg-[#D4AF37]/12 hover:bg-[#D4AF37]/20"
-                          >
-                            <Plus className="w-3 h-3" />
-                            <span>Novo chamado</span>
-                          </button>
-
-                          {activeTicket && (
+                        {/* Excluir chamado ativo (sem duplicar + Novo do cabeçalho) */}
+                        {activeTicket && (
+                          <div className="pt-1.5 border-t ps-hairline">
                             <button
                               type="button"
                               onClick={() => {
                                 close();
                                 setConfirmDeleteTicketId(activeTicket.id);
                               }}
-                              className="flex items-center justify-center gap-1.5 px-2 py-1.5 rounded-lg text-[11px] text-rose-400 bg-rose-500/10 hover:bg-rose-500/20"
+                              className="w-full flex items-center justify-center gap-1.5 px-2 py-1.5 rounded-lg text-[11px] text-rose-400 bg-rose-500/10 hover:bg-rose-500/20"
                             >
                               <Trash2 className="w-3 h-3" />
-                              <span>Excluir</span>
+                              <span>Excluir chamado</span>
                             </button>
-                          )}
-                        </div>
+                          </div>
+                        )}
                       </div>
                     )}
                   </ChatCompactMenu>
@@ -870,6 +889,11 @@ export function ChatModule() {
                   onSubmit={handleSendReply}
                   className="flex items-center gap-1 rounded-xl bg-[#111520] border border-[#D4AF37]/28 focus-within:border-[#D4AF37]/65 px-1.5 py-1 transition-colors"
                 >
+                  <EmojiPickerPopover
+                    onSelect={handleInsertEmoji}
+                    buttonClassName="w-8 h-8"
+                  />
+
                   <label
                     title="Anexar imagem"
                     className="w-8 h-8 rounded-lg inline-flex items-center justify-center text-[#E6C567] hover:bg-white/[0.06] cursor-pointer shrink-0 transition-colors"

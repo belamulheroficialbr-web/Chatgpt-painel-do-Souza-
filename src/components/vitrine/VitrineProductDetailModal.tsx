@@ -1,6 +1,5 @@
 import React from 'react';
 import { Check, ShoppingBag } from 'lucide-react';
-import { BELA_MULHER_ASSETS } from '../../config/belaMulher';
 import type { Category, Product } from '../../types/panel';
 import { formatCurrency } from '../../utils/formatters';
 import { Modal } from '../ui/Modal';
@@ -46,10 +45,10 @@ export function VitrineProductDetailModal({
       <div className="grid grid-cols-1 md:grid-cols-2 gap-6 items-stretch">
         <div className="aspect-[4/3] md:aspect-auto md:min-h-[260px] rounded-xl overflow-hidden bg-[#0A0C10] border border-[#D4AF37]/20">
           <ResilientImage
-            src={product.imageUrl || BELA_MULHER_ASSETS.promoSerum}
+            src={product.imageUrl?.trim() || ''}
             alt={product.name}
             className="w-full h-full object-cover"
-            fallbackLabel={product.name}
+            fallbackLabel="Sem foto cadastrada"
           />
         </div>
 

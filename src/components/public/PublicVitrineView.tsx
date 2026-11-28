@@ -29,6 +29,12 @@ export function PublicVitrineView() {
     updateGuestBagQty,
     removeFromGuestBag,
     clearGuestBag,
+    syncBagProducts,
+    bagDraft,
+    setBagDraft,
+    clearBagDraft,
+    vitrineBagOpenRequest,
+    consumeVitrineBagOpen,
   } = useRouter();
 
   const [loading, setLoading] = useState(true);
@@ -47,19 +53,30 @@ export function PublicVitrineView() {
         setVitrine(res.data.vitrine);
         setBanners(res.data.banners || []);
         setCategories(res.data.categories || []);
-        setProducts(res.data.products || []);
+        const latestProducts = res.data.products || [];
+        setProducts(latestProducts);
+        syncBagProducts(latestProducts);
       }
       setLoading(false);
     });
     return () => {
       mounted = false;
     };
-  }, []);
+  }, [syncBagProducts]);
+
+  useEffect(() => {
+    if (vitrineBagOpenRequest) {
+      setBagOpen(true);
+      consumeVitrineBagOpen();
+    }
+  }, [vitrineBagOpenRequest, consumeVitrineBagOpen]);
 
   const handleAdd = (product: Product) => {
-    addToGuestBag(product);
-    setAddedId(product.id);
-    window.setTimeout(() => setAddedId(null), 1200);
+    const result = addToGuestBag(product);
+    if (result.ok) {
+      setAddedId(product.id);
+      window.setTimeout(() => setAddedId(null), 1200);
+    }
   };
 
   const handleNavigateTarget = (targetUrl: string) => {
@@ -101,6 +118,7 @@ export function PublicVitrineView() {
         return { ok: false, error: res.error || 'Erro ao finalizar pedido.' };
       }
       clearGuestBag();
+      clearBagDraft();
       return {
         ok: true,
         message: `Pedido ${res.data.order.code} confirmado com sucesso!`,
@@ -152,6 +170,8 @@ export function PublicVitrineView() {
               onRemoveItem={removeFromGuestBag}
               onCheckout={handleCheckout}
               placement="anchored"
+              draft={bagDraft}
+              onDraftChange={setBagDraft}
             />
           </div>
         }

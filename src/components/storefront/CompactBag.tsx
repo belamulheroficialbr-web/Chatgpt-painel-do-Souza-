@@ -1,14 +1,21 @@
-import React, { useRef, useState } from 'react';
-import { Minus, Plus, ShoppingBag, Trash2, X } from 'lucide-react';
+import React, { useEffect, useRef, useState } from 'react';
+import { Minus, Plus, ShoppingBag, Tag, Trash2, X } from 'lucide-react';
 import { useOverlayDismiss } from '../../hooks/useOverlayDismiss';
 import { PaymentMethod, Product } from '../../types/panel';
+import { apiRequest } from '../../utils/apiClient';
 import { formatCurrency } from '../../utils/formatters';
-import { ResilientImage } from '../ui/ResilientImage';
 import { ConfirmModal } from '../ui/ConfirmModal';
+import { ResilientImage } from '../ui/ResilientImage';
 
 export interface BagItem {
   product: Product;
   quantity: number;
+}
+
+export interface CompactBagDraft {
+  couponCode: string;
+  paymentMethod: PaymentMethod;
+  notes: string;
 }
 
 interface CompactBagProps {
@@ -23,6 +30,8 @@ interface CompactBagProps {
     notes: string;
   }) => Promise<{ ok: boolean; error?: string }>;
   placement?: 'anchored' | 'floating';
+  draft?: CompactBagDraft;
+  onDraftChange?: (next: CompactBagDraft) => void;
 }
 
 export function CompactBag({
@@ -33,15 +42,42 @@ export function CompactBag({
   onRemoveItem,
   onCheckout,
   placement = 'anchored',
+  draft,
+  onDraftChange,
 }: CompactBagProps) {
-  const [couponCode, setCouponCode] = useState('');
-  const [paymentMethod, setPaymentMethod] = useState<PaymentMethod>('PIX');
-  const [notes, setNotes] = useState('');
+  const [localCoupon, setLocalCoupon] = useState('');
+  const [localPayment, setLocalPayment] = useState<PaymentMethod>('PIX');
+  const [localNotes, setLocalNotes] = useState('');
   const [error, setError] = useState('');
   const [confirmOpen, setConfirmOpen] = useState(false);
   const [busy, setBusy] = useState(false);
+  const [couponFeedback, setCouponFeedback] = useState<{
+    valid: boolean;
+    discount: number;
+    message: string;
+  }>({ valid: false, discount: 0, message: '' });
 
   const containerRef = useRef<HTMLDivElement | null>(null);
+
+  const couponCode = draft ? draft.couponCode : localCoupon;
+  const paymentMethod = draft ? draft.paymentMethod : localPayment;
+  const notes = draft ? draft.notes : localNotes;
+
+  const updateDraft = (patch: Partial<CompactBagDraft>) => {
+    const next: CompactBagDraft = {
+      couponCode,
+      paymentMethod,
+      notes,
+      ...patch,
+    };
+    if (onDraftChange) {
+      onDraftChange(next);
+    } else {
+      if (patch.couponCode !== undefined) setLocalCoupon(patch.couponCode);
+      if (patch.paymentMethod !== undefined) setLocalPayment(patch.paymentMethod);
+      if (patch.notes !== undefined) setLocalNotes(patch.notes);
+    }
+  };
 
   useOverlayDismiss({
     open,
@@ -50,8 +86,6 @@ export function CompactBag({
     disabled: busy || confirmOpen,
   });
 
-  if (!open) return null;
-
   const subtotal = items.reduce((acc, item) => {
     const unit =
       item.product.promoPrice && item.product.promoPrice > 0
@@ -59,6 +93,43 @@ export function CompactBag({
         : item.product.price;
     return acc + unit * item.quantity;
   }, 0);
+
+  useEffect(() => {
+    const trimmed = couponCode.trim().toUpperCase();
+    if (!open || !trimmed || items.length === 0) {
+      setCouponFeedback({ valid: false, discount: 0, message: '' });
+      return;
+    }
+
+    let cancelled = false;
+    const timer = window.setTimeout(() => {
+      void apiRequest<{
+        valid: boolean;
+        discount: number;
+        message?: string;
+      }>('/api/storefront/coupon-preview', {
+        method: 'POST',
+        body: JSON.stringify({ couponCode: trimmed, subtotal }),
+      }).then((res) => {
+        if (cancelled || !res.ok || !res.data) return;
+        setCouponFeedback({
+          valid: Boolean(res.data.valid),
+          discount: Number(res.data.discount) || 0,
+          message: res.data.message || '',
+        });
+      });
+    }, 260);
+
+    return () => {
+      cancelled = true;
+      window.clearTimeout(timer);
+    };
+  }, [open, couponCode, subtotal, items.length]);
+
+  if (!open) return null;
+
+  const discount = couponFeedback.valid ? couponFeedback.discount : 0;
+  const finalTotal = Math.max(0, subtotal - discount);
 
   const handleConfirmCheckout = async () => {
     if (busy) return;
@@ -71,8 +142,7 @@ export function CompactBag({
       setError(res.error || 'Não foi possível finalizar o pedido.');
       return;
     }
-    setCouponCode('');
-    setNotes('');
+    updateDraft({ couponCode: '', notes: '' });
     onClose();
   };
 
@@ -118,7 +188,7 @@ export function CompactBag({
 
         {items.length === 0 ? (
           <div className="py-8 text-center text-xs text-[#8D877D]">
-            Sua sacola está vazia. Adicione produtos diretamente da vitrine.
+            Sua sacola está vazia. Adicione produtos diretamente da vitrine ou pelo chat.
           </div>
         ) : (
           items.map(({ product, quantity }) => {
@@ -126,6 +196,8 @@ export function CompactBag({
               product.promoPrice && product.promoPrice > 0
                 ? product.promoPrice
                 : product.price;
+            const atStockLimit = quantity >= product.stock;
+
             return (
               <div
                 key={product.id}
@@ -133,7 +205,7 @@ export function CompactBag({
               >
                 <div className="w-12 h-12 rounded-xl overflow-hidden border border-[#D4AF37]/20 shrink-0">
                   <ResilientImage
-                    src={product.imageUrl}
+                    src={product.imageUrl?.trim() || ''}
                     alt={product.name}
                     className="w-full h-full object-cover"
                   />
@@ -142,8 +214,13 @@ export function CompactBag({
                   <div className="text-xs font-medium text-[#F4EFE6] truncate">
                     {product.name}
                   </div>
-                  <div className="font-mono text-[11px] text-[#E6C567] tabular-nums">
-                    {formatCurrency(unitPrice)} un.
+                  <div className="flex items-center gap-2 font-mono text-[11px] tabular-nums">
+                    <span className="text-[#E6C567]">
+                      {formatCurrency(unitPrice)} un.
+                    </span>
+                    <span className="text-[#8D877D]">
+                      · Estoque: {product.stock}
+                    </span>
                   </div>
                   <div className="flex items-center gap-2 mt-1.5">
                     <div className="inline-flex items-center rounded-lg border border-[#D4AF37]/20 bg-[#090B0F]">
@@ -161,10 +238,15 @@ export function CompactBag({
                       </span>
                       <button
                         type="button"
-                        disabled={busy}
+                        disabled={busy || atStockLimit}
                         onClick={() => onUpdateQty(product.id, 1)}
                         aria-label="Aumentar quantidade"
-                        className="min-h-[34px] min-w-[34px] inline-flex items-center justify-center text-[#A8A296] hover:text-[#F4EFE6]"
+                        title={
+                          atStockLimit
+                            ? 'Quantidade máxima em estoque atingida'
+                            : 'Aumentar quantidade'
+                        }
+                        className="min-h-[34px] min-w-[34px] inline-flex items-center justify-center text-[#A8A296] hover:text-[#F4EFE6] disabled:opacity-35"
                       >
                         <Plus className="w-3 h-3" />
                       </button>
@@ -190,19 +272,33 @@ export function CompactBag({
 
         {items.length > 0 && (
           <div className="space-y-2.5 pt-2">
-            <input
-              type="text"
-              disabled={busy}
-              value={couponCode}
-              onChange={(e) => setCouponCode(e.target.value.toUpperCase())}
-              placeholder="Cupom promocional (opcional)"
-              className="w-full ps-input rounded-xl px-3 py-2 text-xs font-mono uppercase min-h-[40px]"
-            />
+            <div className="space-y-1">
+              <input
+                type="text"
+                disabled={busy}
+                value={couponCode}
+                onChange={(e) =>
+                  updateDraft({ couponCode: e.target.value.toUpperCase() })
+                }
+                placeholder="Cupom promocional (opcional)"
+                className="w-full ps-input rounded-xl px-3 py-2 text-xs font-mono uppercase min-h-[40px]"
+              />
+              {couponFeedback.message && (
+                <div
+                  className={`text-[11px] flex items-center gap-1 px-1 ${
+                    couponFeedback.valid ? 'text-emerald-300' : 'text-amber-300'
+                  }`}
+                >
+                  <Tag className="w-3 h-3 shrink-0" />
+                  <span>{couponFeedback.message}</span>
+                </div>
+              )}
+            </div>
             <select
               disabled={busy}
               value={paymentMethod}
               onChange={(e) =>
-                setPaymentMethod(e.target.value as PaymentMethod)
+                updateDraft({ paymentMethod: e.target.value as PaymentMethod })
               }
               className="w-full ps-input rounded-xl px-3 py-2 text-xs min-h-[40px]"
             >
@@ -215,7 +311,7 @@ export function CompactBag({
               type="text"
               disabled={busy}
               value={notes}
-              onChange={(e) => setNotes(e.target.value)}
+              onChange={(e) => updateDraft({ notes: e.target.value })}
               placeholder="Observação do pedido (opcional)"
               className="w-full ps-input rounded-xl px-3 py-2 text-xs min-h-[40px]"
             />
@@ -231,9 +327,15 @@ export function CompactBag({
               <span>Subtotal</span>
               <span>{formatCurrency(subtotal)}</span>
             </div>
+            {discount > 0 && (
+              <div className="flex justify-between text-emerald-300">
+                <span>Desconto</span>
+                <span>-{formatCurrency(discount)}</span>
+              </div>
+            )}
             <div className="flex justify-between text-sm font-bold text-[#E6C567]">
-              <span>Total estimado</span>
-              <span>{formatCurrency(subtotal)}</span>
+              <span>Total</span>
+              <span>{formatCurrency(finalTotal)}</span>
             </div>
           </div>
 
@@ -254,7 +356,7 @@ export function CompactBag({
         onConfirm={handleConfirmCheckout}
         busy={busy}
         title="Confirmar Finalização do Pedido"
-        description={`Confirmar envio do pedido no valor estimado de ${formatCurrency(subtotal)} via ${paymentMethod}?`}
+        description={`Confirmar envio do pedido no valor de ${formatCurrency(finalTotal)} via ${paymentMethod}?`}
         confirmLabel="Enviar Pedido"
       />
     </div>

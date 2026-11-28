@@ -47,12 +47,12 @@ export function Modal({
       }
       onClose();
     };
-    window.addEventListener('keydown', handleKey);
+    window.addEventListener('keydown', handleKey, true);
     const prevOverflow = document.body.style.overflow;
     document.body.style.overflow = 'hidden';
     return () => {
       unregister();
-      window.removeEventListener('keydown', handleKey);
+      window.removeEventListener('keydown', handleKey, true);
       document.body.style.overflow = prevOverflow;
     };
   }, [open, onClose, busy, isDirty, preventOutsideClose, modalId]);

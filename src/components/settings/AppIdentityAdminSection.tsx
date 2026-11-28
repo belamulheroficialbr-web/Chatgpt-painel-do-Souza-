@@ -1,5 +1,6 @@
 import React, { useEffect, useState } from 'react';
-import { Sparkles, Upload, Check } from 'lucide-react';
+import { Check, RotateCcw, Sparkles, Upload } from 'lucide-react';
+import { BELA_MULHER_ASSETS } from '../../config/belaMulher';
 import { usePanelStore } from '../../store/usePanelStore';
 import { ProfileAvatar3D } from '../shared/ProfileAvatar3D';
 import { uploadToStorage } from '../../utils/storageUpload';
@@ -8,6 +9,29 @@ import {
   UploadStatusBanner,
   UploadStatusState,
 } from '../ui/UploadStatusBanner';
+
+const ADMIN_ASSISTANT_PRESETS = [
+  {
+    id: 'oficial',
+    label: 'Oficial',
+    url: BELA_MULHER_ASSETS.chatbotAvatar,
+  },
+  {
+    id: 'studio',
+    label: 'Retrato Studio',
+    url: BELA_MULHER_ASSETS.verticalPortrait,
+  },
+  {
+    id: 'ritual',
+    label: 'Ritual',
+    url: BELA_MULHER_ASSETS.verticalRitual,
+  },
+  {
+    id: 'editorial',
+    label: 'Curadoria',
+    url: BELA_MULHER_ASSETS.studioModel,
+  },
+];
 
 export function AppIdentityAdminSection() {
   const { state, updateBrandConfig } = usePanelStore();
@@ -100,17 +124,17 @@ export function AppIdentityAdminSection() {
               size="lg"
               shape="rounded"
             />
-            <div className="space-y-2 flex-1">
+            <div className="space-y-2.5 flex-1">
               <span className="text-xs font-semibold text-[#D5CFC4] block">
-                Logotipo / Emblema do Aplicativo
+                Logotipo e Foto da Assistente Virtual (Exclusivo ADM)
               </span>
-              <div className="flex flex-wrap items-center gap-3">
+              <div className="flex flex-wrap items-center gap-2.5">
                 <label className="ps-outline-button inline-flex items-center gap-2 px-3.5 py-2 rounded-xl text-xs font-medium cursor-pointer">
                   <Upload className="w-3.5 h-3.5 text-[#E6C567]" />
                   <span>
                     {uploadState.status === 'uploading'
                       ? 'Enviando...'
-                      : 'Enviar novo logotipo'}
+                      : 'Enviar nova foto'}
                   </span>
                   <input
                     type="file"
@@ -120,10 +144,52 @@ export function AppIdentityAdminSection() {
                     className="hidden"
                   />
                 </label>
-                <span className="text-[11px] text-[#8D877D]">
-                  Recomendado: imagem quadrada de alta resolução (PNG ou JPG).
-                </span>
+
+                <button
+                  type="button"
+                  onClick={() =>
+                    setForm((prev) => ({
+                      ...prev,
+                      logoUrl: BELA_MULHER_ASSETS.chatbotAvatar,
+                    }))
+                  }
+                  className="ps-outline-button inline-flex items-center gap-1.5 px-3 py-2 rounded-xl text-xs font-medium"
+                >
+                  <RotateCcw className="w-3.5 h-3.5 text-[#E6C567]" />
+                  <span>Restaurar padrão</span>
+                </button>
               </div>
+
+              <div className="flex flex-wrap items-center gap-2 pt-0.5">
+                {ADMIN_ASSISTANT_PRESETS.map((preset) => {
+                  const selected = form.logoUrl === preset.url;
+                  return (
+                    <button
+                      key={preset.id}
+                      type="button"
+                      onClick={() =>
+                        setForm((prev) => ({ ...prev, logoUrl: preset.url }))
+                      }
+                      className={`inline-flex items-center gap-1.5 px-2.5 py-1 rounded-lg border text-[11px] transition-colors ${
+                        selected
+                          ? 'border-[#D4AF37] bg-[#D4AF37]/15 text-[#F8E49D]'
+                          : 'border-white/10 bg-[#10131C] text-[#C5B9A0] hover:border-[#D4AF37]/40'
+                      }`}
+                    >
+                      <img
+                        src={preset.url}
+                        alt={preset.label}
+                        className="w-4 h-4 rounded-full object-cover"
+                      />
+                      <span>{preset.label}</span>
+                    </button>
+                  );
+                })}
+              </div>
+
+              <span className="text-[11px] text-[#8D877D] block">
+                Atualiza o emblema da marca e a foto exibida no Chatbot Público e Agente Mestre.
+              </span>
               <UploadStatusBanner state={uploadState} />
             </div>
           </div>
